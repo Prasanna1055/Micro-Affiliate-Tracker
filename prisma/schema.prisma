@@ -1,0 +1,169 @@
+// schema.prisma
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────
+// ENUMS
+// ─────────────────────────────────────────────
+
+enum Role {
+  ADMIN
+  AFFILIATE
+}
+
+enum LinkStatus {
+  ACTIVE
+  PAUSED
+  ARCHIVED
+}
+
+enum ConversionStatus {
+  PENDING    // logged, awaiting approval window
+  APPROVED   // confirmed, counts toward payout
+  REJECTED   // fraud/refund/duplicate
+}
+
+enum PayoutStatus {
+  PENDING
+  PROCESSING
+  PAID
+  FAILED
+}
+
+// ─────────────────────────────────────────────
+// USERS
+// ─────────────────────────────────────────────
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String
+  role         Role     @default(AFFILIATE)
+  name         String
+  isActive     Boolean  @default(true)
+
+  // Affiliate-specific fields (nullable for ADMIN users)
+  commissionRate Decimal? @db.Decimal(5, 2) // default %, e.g. 10.00 = 10%
+  payoutEmail    String?  // PayPal/UPI/bank ref
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  links       Link[]
+  payouts     Payout[]
+
+  @@index([role])
+  @@map("users")
+}
+
+// ─────────────────────────────────────────────
+// LINKS
+// ─────────────────────────────────────────────
+
+model Link {
+  id              String     @id @default(uuid())
+  slug            String     @unique // short code, e.g. "a7x9k2"
+  destinationUrl  String     // destination URL after click is logged
+  title           String?    // human-readable label
+  status          LinkStatus @default(ACTIVE)
+
+  // Commission snapshot at link creation time — overrides user's default rate if set
+  commissionRate  Decimal?   @db.Decimal(5, 2)
+
+  affiliateId     String
+  affiliate       User       @relation(fields: [affiliateId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  clicks Click[]
+
+  @@index([affiliateId])
+  @@index([slug])
+  @@map("links")
+}
+
+// ─────────────────────────────────────────────
+// CLICKS
+// High write-volume table — kept lean intentionally.
+// ─────────────────────────────────────────────
+
+model Click {
+  id            String   @id @default(uuid())
+  linkId        String
+  link          Link     @relation(fields: [linkId], references: [id], onDelete: Restrict)
+
+  ipAddress     String
+  userAgent     String?
+  referer       String?
+  country       String?
+
+  // Value dropped in the tracking cookie — used later by conversion pixel
+  trackingToken String   @unique @default(uuid())
+
+  createdAt     DateTime @default(now())
+
+  conversion    Conversion?
+
+  @@index([linkId])
+  @@index([createdAt])
+  @@index([trackingToken])
+  @@map("clicks")
+}
+
+// ─────────────────────────────────────────────
+// CONVERSIONS
+// Attributed to a specific Click via tracking cookie.
+// ─────────────────────────────────────────────
+
+model Conversion {
+  id               String           @id @default(uuid())
+  clickId          String           @unique
+  click            Click            @relation(fields: [clickId], references: [id], onDelete: Restrict)
+
+  orderId          String?          // merchant's order/invoice ID
+  orderValue       Decimal          @db.Decimal(10, 2)
+  commissionAmount Decimal          @db.Decimal(10, 2) // snapshot computed at conversion time
+  status           ConversionStatus @default(PENDING)
+
+  payoutId         String?
+  payout           Payout?          @relation(fields: [payoutId], references: [id], onDelete: SetNull)
+
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  @@index([status])
+  @@index([payoutId])
+  @@map("conversions")
+}
+
+// ─────────────────────────────────────────────
+// PAYOUTS
+// Batches approved conversions into a payout event per affiliate.
+// ─────────────────────────────────────────────
+
+model Payout {
+  id          String       @id @default(uuid())
+  affiliateId String
+  affiliate   User         @relation(fields: [affiliateId], references: [id], onDelete: Cascade)
+
+  totalAmount Decimal      @db.Decimal(10, 2)
+  status      PayoutStatus @default(PENDING)
+  paidAt      DateTime?
+
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  conversions Conversion[]
+
+  @@index([affiliateId])
+  @@index([status])
+  @@map("payouts")
+}
