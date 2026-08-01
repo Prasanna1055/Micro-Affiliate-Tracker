@@ -20,7 +20,7 @@ The backend is structured into three specialized Express.js microservices:
 ## 🛠️ Tech Stack & Prerequisites
 
 * **Node.js**: v18.0+
-* **PostgreSQL**: Local or Cloud PostgreSQL instance (e.g. Supabase, Neon, or local Postgres)
+* **PostgreSQL**: Local or Cloud PostgreSQL instance 
 * **ORM**: Prisma v5
 * **Frontend**: Next.js 14, Tailwind CSS, Lucide React Icons
 
